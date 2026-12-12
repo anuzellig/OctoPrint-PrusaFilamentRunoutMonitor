@@ -1,8 +1,32 @@
 # coding=utf-8
-import time
+import re
+from threading import Lock, Timer
 
 import octoprint.plugin
 from octoprint.events import Events
+
+
+TOOL_SELECT = re.compile(r"^(?:N\d+\s*)?T(\d+)(?=\s|[A-Z*]|$)", re.IGNORECASE)
+EXTRUDING_MOVE = re.compile(
+    r"^(?:N\d+\s*)?G0?[0-3](?=\s|[A-Z]).*E\s*[+-]?[\d.]",
+    re.IGNORECASE,
+)
+FILAMENT_STATUS = re.compile(
+    r"(?:echo:\s*)?T(\d+)\s+extruder:\s*(PRESENT|ABSENT)\s+side:\s*(PRESENT|ABSENT)",
+    re.IGNORECASE,
+)
+ACKNOWLEDGEMENT = re.compile(r"^ok(?:\s|$)", re.IGNORECASE)
+FILAMENT_CHECK_TAG = "prusafilamentrunoutmonitor:filament_check"
+
+
+class FilamentCheck:
+    def __init__(self, comm, tools):
+        self.comm = comm
+        self.tools = tools
+        self.reports = None
+        self.missing = None
+        self.timer = None
+
 
 class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     octoprint.plugin.AssetPlugin,
@@ -12,6 +36,9 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     def __init__(self):
         super().__init__()
         self._processing = False
+        self._filament_check = None
+        self._filament_lock = Lock()
+        self._cancelled_check_comm = None
 
     # ~~ SettingsPlugin mixin
 
@@ -28,7 +55,8 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             "x_position": "42.00",
             "y_position": "-7.00",
             "x_positions": ["42.00"],
-            "y_positions": ["-7.00"]
+            "y_positions": ["-7.00"],
+            "check_filament_before_print": True,
         }
 
     # ~~ AssetPlugin mixin
@@ -40,18 +68,181 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
 
     # ~~ TemplatePlugin mixin
 
-    def get_template_vars(self):
-        return {"plugin_version": self._plugin_version}
+    def get_template_configs(self):
+        return [dict(
+            type="settings",
+            template="prusafilamentrunoutmonitor_settings.jinja2",
+            plugin_id=self._identifier,
+            version=self._plugin_version,
+        )]
 
     # ~~ Event Handler Plugin
 
     def on_event(self, event, payload):
+        if (
+            event == Events.PRINTER_STATE_CHANGED
+            and payload.get("state_id") == "CANCELLING"
+        ):
+            with self._filament_lock:
+                check = self._filament_check
+                if check is not None and check.comm.isCancelling():
+                    self._cancelled_check_comm = check.comm
+                else:
+                    check = None
+            if check is not None:
+                self._finish_filament_check(check)
+        elif event in (Events.DISCONNECTED, Events.PRINT_FAILED):
+            with self._filament_lock:
+                check = self._filament_check
+            if check is not None and not check.comm.isOperational():
+                self._finish_filament_check(check)
+            if event == Events.DISCONNECTED:
+                self._cancelled_check_comm = None
+
         if event in [Events.PRINT_STARTED, Events.PRINT_DONE, Events.PRINT_CANCELLED, Events.PRINT_RESUMED]:
-            self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
+            with self._filament_lock:
+                if self._filament_check is None or self._filament_check.missing is None:
+                    self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
             self._processing = False
+
+    # ~~ Pre-print filament check
+
+    def before_print_started(self, comm, script_type, script_name, *args, **kwargs):
+        if script_type != "gcode" or script_name != "beforePrintStarted" or not comm.isStarting():
+            return
+
+        self._cancelled_check_comm = None
+        if not self._settings.get_boolean(["check_filament_before_print"]):
+            return
+
+        job_file = self._printer.get_current_job().get("file") or {}
+        if job_file.get("origin") != "local" or not job_file.get("path"):
+            return
+
+        try:
+            path = self._file_manager.path_on_disk("local", job_file["path"])
+            tools = self._tools_in_file(path)
+        except (OSError, ValueError):
+            self._logger.exception("Could not read the G-code for the M119 F check")
+            return
+
+        # This hook runs synchronously before OctoPrint queues the startup script.
+        if not comm.set_job_on_hold(True):
+            return
+
+        check = FilamentCheck(comm, tools)
+        with self._filament_lock:
+            self._filament_check = check
+        self._poll_filament(check)
+
+    @staticmethod
+    def _tools_in_file(path):
+        tools = set()
+        selected_tool = False
+        with open(path, encoding="utf-8-sig", errors="replace") as gcode:
+            for line in gcode:
+                command = line.partition(";")[0].lstrip()
+                tool = TOOL_SELECT.match(command)
+                if tool:
+                    index = int(tool[1])
+                    # T255 parks the current tool on the Prusa XL.
+                    if index != 255:
+                        tools.add(index)
+                        selected_tool = True
+                elif not selected_tool and EXTRUDING_MOVE.match(command):
+                    tools.add(0)
+        return tools or {0}
+
+    def _poll_filament(self, check):
+        with self._filament_lock:
+            if self._filament_check is not check:
+                return
+        try:
+            if check.comm.sendCommand(
+                "M119 F", tags={"source:plugin", f"plugin:{self._identifier}", FILAMENT_CHECK_TAG}
+            ):
+                return
+        except Exception:
+            self._logger.exception("Could not send the M119 F check")
+
+        with self._filament_lock:
+            if self._filament_check is not check:
+                return
+            if check.missing is not None:
+                self._schedule_filament_poll(check)
+                return
+        self._finish_filament_check(check)
+
+    def _schedule_filament_poll(self, check):
+        check.timer = Timer(2, self._poll_filament, args=(check,))
+        check.timer.daemon = True
+        check.timer.start()
+
+    def _finish_filament_check(self, check):
+        with self._filament_lock:
+            if self._filament_check is not check:
+                return
+            self._filament_check = None
+            if check.timer is not None:
+                check.timer.cancel()
+            if check.missing is not None:
+                self._plugin_manager.send_plugin_message(self._identifier, {"filamentrunout": False})
+        # Releasing the hold can call back into the communication hooks.
+        check.comm.set_job_on_hold(False)
+
+    def gcode_sending(self, comm, phase, cmd, cmd_type, gcode, *args, tags=None, **kwargs):
+        tags = tags or set()
+        # After cancelling a held start, OctoPrint can still drain the startup queue.
+        if comm is self._cancelled_check_comm and (
+            "script:beforePrintStarted" in tags or "source:file" in tags
+        ):
+            return (None,)
+
+        if FILAMENT_CHECK_TAG in tags:
+            with self._filament_lock:
+                check = self._filament_check
+                if check is None or check.comm is not comm:
+                    return (None,)
+                check.reports = {}
+
+    def _receive_filament_status(self, comm, line):
+        with self._filament_lock:
+            check = self._filament_check
+            if check is None or check.comm is not comm:
+                return False
+            if check.reports is None:
+                return True
+
+            ack = ACKNOWLEDGEMENT.match(line)
+            status = FILAMENT_STATUS.fullmatch(line[ack.end():].strip() if ack else line)
+            if status:
+                tool, extruder, side = status.groups()
+                check.reports[int(tool)] = extruder.upper() == side.upper() == "PRESENT"
+            if not ack:
+                return True
+
+            reports, check.reports = check.reports, None
+            # Older firmware acknowledges M119 but only reports endstops.
+            if reports or check.missing is not None:
+                missing = sorted(tool for tool in check.tools if not reports.get(tool))
+                if missing:
+                    if missing != check.missing:
+                        self._plugin_manager.send_plugin_message(
+                            self._identifier,
+                            {"filamentrunout": True, "missing_tools": [f"T{tool}" for tool in missing]},
+                        )
+                        check.missing = missing
+                    self._schedule_filament_poll(check)
+                    return True
+
+        self._finish_filament_check(check)
+        return True
 
     # ~~ GCode received hook
     def process_gcode(self, comm, line, *args, **kwargs):
+        if self._receive_filament_status(comm, line.strip()):
+            return line
+
         # handle starting position monitoring
         if line.strip() == "echo:busy: processing" and self._printer.is_printing() and not self._processing:
             self._logger.debug("Enabling position monitor")
@@ -111,6 +302,8 @@ def __plugin_load__():
 
     global __plugin_hooks__
     __plugin_hooks__ = {
+        "octoprint.comm.protocol.scripts": __plugin_implementation__.before_print_started,
+        "octoprint.comm.protocol.gcode.sending": __plugin_implementation__.gcode_sending,
         "octoprint.comm.protocol.gcode.received": (__plugin_implementation__.process_gcode, 1),
         "octoprint.plugin.softwareupdate.check_config": __plugin_implementation__.get_update_information
     }

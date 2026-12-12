@@ -1,4 +1,4 @@
-<h4>Prusa Filament Runout <small>{{ _('Version') }} {{ plugin_prusafilamentrunoutmonitor_plugin_version }}</small></h4>
+<h4>Prusa Filament Runout <small>{{ _('Version') }} {{ data.version }}</small></h4>
 
 <p><strong>{{ _('How to set parked X/Y:') }}</strong>
 {{ _('Start a sacrificial print and cut the filament while watching Terminal in OctoPrint. You should see lines like:') }}
@@ -14,7 +14,13 @@ X:241.00 Y:-3.00 Z:38.90 E:89.28 Count X:24099 Y:-300 Z:15559</pre>
   {{ _('Note: Prusa firmware changed the default park location in a later release; it is now X=42.00, Y=-7.00 instead of X=241.00, Y=-3.00. Always copy the exact values shown in Terminal for your printer/firmware. This plugin has been updated to use the new values, but they may change in the future.') }}
 </p>
 
-<form class="form-vertical" id="settings_plugin_prusafilamentrunoutmonitor_form">
+<form class="form-vertical" data-prusa-filament-runout-settings="{{ data.plugin_id }}">
+    <div class="control-group">
+        <label class="checkbox">
+            <input type="checkbox" data-bind="checked: pluginSettings().check_filament_before_print">
+            {{ _('Check filament before starting a print (M119 F)') }}
+        </label>
+    </div>
     <div class="row-fluid">
         <div class="control-group span4" id="pfrm_x_position">
             <label class="control-label">{{ _('X Position') }}</label>
@@ -37,17 +43,17 @@ X:241.00 Y:-3.00 Z:38.90 E:89.28 Count X:24099 Y:-300 Z:15559</pre>
     </div>
 
     <div class="row-fluid">
-        <div class="span4" data-bind="foreach: settingsViewModel.settings.plugins.prusafilamentrunoutmonitor.x_positions">
+        <div class="span4" data-bind="foreach: pluginSettings().x_positions">
             <div class="row-fluid">
                 <span class="input-block-level" data-bind="text: $data"></span>
             </div>
         </div>
-        <div class="span4" data-bind="foreach: settingsViewModel.settings.plugins.prusafilamentrunoutmonitor.y_positions">
+        <div class="span4" data-bind="foreach: pluginSettings().y_positions">
             <div class="row-fluid">
                 <span class="input-block-level" data-bind="text: $data"></span>
             </div>
         </div>
-        <div class="span4" data-bind="foreach: settingsViewModel.settings.plugins.prusafilamentrunoutmonitor.x_positions">
+        <div class="span4" data-bind="foreach: pluginSettings().x_positions">
             <div class="row-fluid">
                 <button class="btn btn-danger" data-bind="click: function() {$root.remove_position($index())}"><i class="fas fa-trash-alt"></i></button>
             </div>

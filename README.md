@@ -14,6 +14,11 @@ paused waiting for a filament change; however, it will work with any plugin that
 
 ## Settings
 
+**Check filament before starting a print (M119 F)** is enabled by default. For G-code streamed by OctoPrint, the
+plugin checks both filament sensors on each tool used by the file. If a tool needs filament, the OctoPrint notification
+lists it and the job waits. Printing starts automatically once both sensors on every required tool report filament.
+Firmware that only reports endstops in response to `M119 F` starts the print normally.
+
 Configure the X and Y position for the parked position during filament runout in the plugin's settings. To determine what
 the exact position is start a sacrificial print and cut the filament while looking at the terminal tab of
 OctoPrint. You should see something reported from the printer like this:
