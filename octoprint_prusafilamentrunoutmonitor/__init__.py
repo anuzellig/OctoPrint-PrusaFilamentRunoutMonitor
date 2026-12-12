@@ -19,6 +19,8 @@ FILAMENT_STATUS = re.compile(
     re.IGNORECASE,
 )
 ACKNOWLEDGEMENT = re.compile(r"^ok(?:\s|$)", re.IGNORECASE)
+XL_NO_ACTIVE_TOOL = re.compile(r"echo:\s*Invalid extruder\s+-1", re.IGNORECASE)
+RESEND = re.compile(r"^(?:Resend|rs\b)", re.IGNORECASE)
 FILAMENT_CHECK_TAG = "prusafilamentrunoutmonitor:filament_check"
 PUSHOVER_MESSAGE_URL = "https://api.pushover.net/1/messages.json"
 
@@ -44,6 +46,8 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
         self._filament_check = None
         self._filament_lock = Lock()
         self._cancelled_check_comm = None
+        self._prusa_xl_comm = None
+        self._temperature_poll_comm = None
 
     # ~~ SettingsPlugin mixin
 
@@ -111,6 +115,8 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                 self._finish_filament_check(check)
             if event == Events.DISCONNECTED:
                 self._cancelled_check_comm = None
+                self._prusa_xl_comm = None
+                self._temperature_poll_comm = None
 
         if event in [Events.PRINT_STARTED, Events.PRINT_DONE, Events.PRINT_CANCELLED, Events.PRINT_RESUMED]:
             self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
@@ -277,6 +283,11 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             f"Print blocked. Load filament in {', '.join(missing_tools)}, then retry the print.",
         )
 
+    def firmware_info(self, comm, firmware_name, firmware_data, *args, **kwargs):
+        model = firmware_data.get("MACHINE_TYPE", "").lower().replace("-", " ")
+        if firmware_name.lower().startswith("prusa-firmware-buddy") and model == "prusa xl":
+            self._prusa_xl_comm = comm
+
     def gcode_sending(self, comm, phase, cmd, cmd_type, gcode, *args, tags=None, **kwargs):
         tags = tags or set()
         # After cancelling a held start, OctoPrint can still drain the startup queue.
@@ -291,6 +302,17 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                 if check is None or check.comm is not comm:
                     return (None,)
                 check.reports = {}
+
+        if comm is self._prusa_xl_comm:
+            # Attribute an unnumbered reply only on links with one outstanding acknowledgement.
+            if (
+                getattr(comm, "_ack_max", None) == 1
+                and cmd_type == "temperature_poll"
+                and cmd.strip().upper() == "M105"
+            ):
+                self._temperature_poll_comm = comm
+            else:
+                self._temperature_poll_comm = None
 
     def _receive_filament_status(self, comm, line):
         with self._filament_lock:
@@ -324,7 +346,15 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
 
     # ~~ GCode received hook
     def process_gcode(self, comm, line, *args, **kwargs):
-        if self._receive_filament_status(comm, line.strip()):
+        received = line.strip()
+        if self._temperature_poll_comm is not None and comm is self._temperature_poll_comm:
+            if XL_NO_ACTIVE_TOOL.fullmatch(received):
+                self._temperature_poll_comm = None
+                return "echo: M105 temperature poll skipped while no tool is picked up"
+            if received in ("", "wait") or ACKNOWLEDGEMENT.match(received) or RESEND.match(received):
+                self._temperature_poll_comm = None
+
+        if self._receive_filament_status(comm, received):
             return line
 
         if line.strip() == "ok":
@@ -395,6 +425,7 @@ def __plugin_load__():
 
     global __plugin_hooks__
     __plugin_hooks__ = {
+        "octoprint.comm.protocol.firmware.info": __plugin_implementation__.firmware_info,
         "octoprint.comm.protocol.scripts": __plugin_implementation__.before_print_started,
         "octoprint.comm.protocol.gcode.sending": __plugin_implementation__.gcode_sending,
         "octoprint.comm.protocol.gcode.received": (__plugin_implementation__.process_gcode, 1),

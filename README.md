@@ -48,6 +48,10 @@ runout.
 
 ## Get Help
 
+On a Prusa XL, a background temperature poll can return `Invalid extruder -1` when every tool is parked. When
+OctoPrint waits for each command's acknowledgement, the plugin recognizes that reply as a temperature poll with no
+active tool and keeps validation of tool selections enabled.
+
 If you experience issues with this plugin or need assistance please use the issue tracker by clicking issues above.
 
 ### Additional Plugins
