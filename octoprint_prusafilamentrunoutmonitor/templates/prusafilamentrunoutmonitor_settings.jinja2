@@ -71,20 +71,26 @@ X:241.00 Y:-3.00 Z:38.90 E:89.28 Count X:24099 Y:-300 Z:15559</pre>
         </label>
         <p class="help-block">{{ _('Sends a push notification when filament runs out or the M119 F check finds a toolhead that needs filament.') }}</p>
     </div>
-    <fieldset data-bind="enable: pluginSettings().pushover_enabled">
+    <fieldset data-bind="disable: pushoverTestInProgress">
         <div class="control-group">
             <label class="control-label" for="pfrm_pushover_app_token">{{ _('Pushover application API token') }}</label>
             <div class="controls">
                 <input id="pfrm_pushover_app_token" type="password" autocomplete="new-password"
-                       data-bind="value: pluginSettings().pushover_app_token">
+                       data-bind="textInput: pluginSettings().pushover_app_token">
             </div>
         </div>
         <div class="control-group">
             <label class="control-label" for="pfrm_pushover_user_key">{{ _('Pushover user or group key') }}</label>
             <div class="controls">
                 <input id="pfrm_pushover_user_key" type="password" autocomplete="new-password"
-                       data-bind="value: pluginSettings().pushover_user_key">
+                       data-bind="textInput: pluginSettings().pushover_user_key">
             </div>
+        </div>
+        <div class="control-group">
+            <button type="button" class="btn" data-bind="click: testPushover, enable: canTestPushover()">
+                {{ _('Send test notification') }}
+            </button>
+            <p class="help-block" role="status" data-bind="text: pushoverTestStatus"></p>
         </div>
     </fieldset>
 </form>

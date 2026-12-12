@@ -18,6 +18,40 @@ $(function () {
             return self.settingsViewModel.settings.plugins[pluginId];
         };
 
+        self.pushoverTestInProgress = ko.observable(false);
+        self.pushoverTestStatus = ko.observable("");
+
+        self.canTestPushover = function () {
+            const settings = self.pluginSettings();
+            return !self.pushoverTestInProgress()
+                && !!String(settings.pushover_app_token() || "").trim()
+                && !!String(settings.pushover_user_key() || "").trim();
+        };
+
+        self.testPushover = function () {
+            if (!self.canTestPushover()) {
+                return;
+            }
+
+            const settings = self.pluginSettings();
+            self.pushoverTestInProgress(true);
+            self.pushoverTestStatus(gettext("Sending test notification…"));
+            OctoPrint.simpleApiCommand(pluginId, "test_pushover", {
+                token: settings.pushover_app_token(),
+                user: settings.pushover_user_key()
+            }).done(function () {
+                self.pushoverTestStatus(gettext("Pushover accepted the test notification. Check your device."));
+            }).fail(function (response) {
+                if (response.status === 401 || response.status === 403) {
+                    self.pushoverTestStatus(gettext("Sign in with permission to change OctoPrint settings to send a test."));
+                } else {
+                    self.pushoverTestStatus(gettext("Could not send the test notification. Check your Pushover credentials and the OctoPrint log."));
+                }
+            }).always(function () {
+                self.pushoverTestInProgress(false);
+            });
+        };
+
         self.add_position = function() {
             const x_position = form.find("#pfrm_x_position input").val();
             const y_position = form.find("#pfrm_y_position input").val();

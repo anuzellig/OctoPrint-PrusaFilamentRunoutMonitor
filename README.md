@@ -25,6 +25,8 @@ Enable **Send Pushover notifications for filament alerts** in the plugin setting
 and user or group key. You can create an application to get a token and find your user key on the Pushover dashboard.
 [Register a Pushover application](https://pushover.net/apps/build) · [Pushover dashboard](https://pushover.net/)
 
+Select **Send test notification** to try the credentials in the form before saving. Then check your Pushover device.
+
 The plugin sends one push notification when filament runs out during printing or when the `M119 F` check first holds
 a job. The pre-print notification lists the affected toolheads.
 

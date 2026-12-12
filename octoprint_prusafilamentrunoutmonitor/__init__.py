@@ -4,6 +4,8 @@ from threading import Lock, Thread, Timer
 
 import octoprint.plugin
 import requests
+from flask import jsonify
+from octoprint.access.permissions import Permissions
 from octoprint.events import Events
 
 
@@ -33,6 +35,7 @@ class FilamentCheck:
 class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     octoprint.plugin.AssetPlugin,
     octoprint.plugin.TemplatePlugin,
+    octoprint.plugin.SimpleApiPlugin,
     octoprint.plugin.EventHandlerPlugin
 ):
     def __init__(self):
@@ -119,6 +122,38 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
 
     # ~~ Pushover notifications
 
+    def get_api_commands(self):
+        return {"test_pushover": ["token", "user"]}
+
+    def is_api_protected(self):
+        return True
+
+    def on_api_command(self, command, data):
+        if command != "test_pushover":
+            return
+        if not Permissions.SETTINGS.can():
+            return jsonify(error="Settings permission required"), 403
+
+        token = data.get("token")
+        user = data.get("user")
+        if not isinstance(token, str) or not isinstance(user, str):
+            return jsonify(error="An application token and a user or group key are required"), 400
+
+        token, user = token.strip(), user.strip()
+        if not token or not user:
+            return jsonify(error="An application token and a user or group key are required"), 400
+
+        payload = {
+            "token": token,
+            "user": user,
+            "title": f"{__plugin_name__} test",
+            "message": "This is a test notification from OctoPrint.",
+        }
+        if not self._send_pushover(payload):
+            return jsonify(error="Pushover test notification failed"), 502
+
+        return jsonify(success=True)
+
     def _notify_pushover(self, title, message):
         if not self._settings.get_boolean(["pushover_enabled"]):
             return
@@ -146,12 +181,15 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                 self._logger.warning(
                     "Pushover rejected the notification (HTTP %s).", response.status_code
                 )
-                return
+                return False
             result = response.json()
             if not isinstance(result, dict) or result.get("status") != 1:
                 self._logger.warning("Pushover did not accept the notification.")
+                return False
         except (requests.RequestException, ValueError):
             self._logger.warning("Could not deliver the Pushover notification.")
+            return False
+        return True
 
     # ~~ Pre-print filament check
 
