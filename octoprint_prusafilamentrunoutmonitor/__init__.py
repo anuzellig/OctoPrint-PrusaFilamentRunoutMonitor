@@ -315,7 +315,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                     self._schedule_filament_poll(check)
                     if missing != check.missing:
                         first_alert = check.missing is None
-                        missing_tools = [f"T{tool}" for tool in missing]
+                        missing_tools = [f"tool {tool + 1}" for tool in missing]
                         self._plugin_manager.send_plugin_message(
                             self._identifier,
                             {"filamentrunout": True, "missing_tools": missing_tools},
