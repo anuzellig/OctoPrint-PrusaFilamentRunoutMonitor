@@ -62,4 +62,29 @@ X:241.00 Y:-3.00 Z:38.90 E:89.28 Count X:24099 Y:-300 Z:15559</pre>
             </div>
         </div>
     </div>
+
+    <h5>{{ _('Pushover notifications') }}</h5>
+    <div class="control-group">
+        <label class="checkbox">
+            <input type="checkbox" data-bind="checked: pluginSettings().pushover_enabled">
+            {{ _('Send Pushover notifications for filament alerts') }}
+        </label>
+        <p class="help-block">{{ _('Sends a push notification when filament runs out or the M119 F check finds a toolhead that needs filament.') }}</p>
+    </div>
+    <fieldset data-bind="enable: pluginSettings().pushover_enabled">
+        <div class="control-group">
+            <label class="control-label" for="pfrm_pushover_app_token">{{ _('Pushover application API token') }}</label>
+            <div class="controls">
+                <input id="pfrm_pushover_app_token" type="password" autocomplete="new-password"
+                       data-bind="value: pluginSettings().pushover_app_token">
+            </div>
+        </div>
+        <div class="control-group">
+            <label class="control-label" for="pfrm_pushover_user_key">{{ _('Pushover user or group key') }}</label>
+            <div class="controls">
+                <input id="pfrm_pushover_user_key" type="password" autocomplete="new-password"
+                       data-bind="value: pluginSettings().pushover_user_key">
+            </div>
+        </div>
+    </fieldset>
 </form>

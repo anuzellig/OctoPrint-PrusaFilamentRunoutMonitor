@@ -1,8 +1,9 @@
 # coding=utf-8
 import re
-from threading import Lock, Timer
+from threading import Lock, Thread, Timer
 
 import octoprint.plugin
+import requests
 from octoprint.events import Events
 
 
@@ -17,6 +18,7 @@ FILAMENT_STATUS = re.compile(
 )
 ACKNOWLEDGEMENT = re.compile(r"^ok(?:\s|$)", re.IGNORECASE)
 FILAMENT_CHECK_TAG = "prusafilamentrunoutmonitor:filament_check"
+PUSHOVER_MESSAGE_URL = "https://api.pushover.net/1/messages.json"
 
 
 class FilamentCheck:
@@ -36,6 +38,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     def __init__(self):
         super().__init__()
         self._processing = False
+        self._runout_notified = False
         self._filament_check = None
         self._filament_lock = Lock()
         self._cancelled_check_comm = None
@@ -57,7 +60,13 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             "x_positions": ["42.00"],
             "y_positions": ["-7.00"],
             "check_filament_before_print": True,
+            "pushover_enabled": False,
+            "pushover_app_token": "",
+            "pushover_user_key": "",
         }
+
+    def get_settings_restricted_paths(self):
+        return {"admin": [["pushover_app_token"], ["pushover_user_key"]]}
 
     # ~~ AssetPlugin mixin
 
@@ -93,6 +102,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             if check is not None:
                 self._finish_filament_check(check)
         elif event in (Events.DISCONNECTED, Events.PRINT_FAILED):
+            self._runout_notified = False
             with self._filament_lock:
                 check = self._filament_check
             if check is not None and not check.comm.isOperational():
@@ -105,6 +115,43 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                 if self._filament_check is None or self._filament_check.missing is None:
                     self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
             self._processing = False
+            self._runout_notified = False
+
+    # ~~ Pushover notifications
+
+    def _notify_pushover(self, title, message):
+        if not self._settings.get_boolean(["pushover_enabled"]):
+            return
+
+        token = str(self._settings.get(["pushover_app_token"]) or "").strip()
+        user = str(self._settings.get(["pushover_user_key"]) or "").strip()
+        if not token or not user:
+            self._logger.warning("Pushover notifications require an app token and a user or group key.")
+            return
+
+        payload = {"token": token, "user": user, "title": title, "message": message}
+        Thread(
+            target=self._send_pushover,
+            args=(payload,),
+            name="prusa-filament-pushover",
+            daemon=True,
+        ).start()
+
+    def _send_pushover(self, payload):
+        try:
+            response = requests.post(
+                PUSHOVER_MESSAGE_URL, data=payload, timeout=5, allow_redirects=False
+            )
+            if response.status_code != 200:
+                self._logger.warning(
+                    "Pushover rejected the notification (HTTP %s).", response.status_code
+                )
+                return
+            result = response.json()
+            if not isinstance(result, dict) or result.get("status") != 1:
+                self._logger.warning("Pushover did not accept the notification.")
+        except (requests.RequestException, ValueError):
+            self._logger.warning("Could not deliver the Pushover notification.")
 
     # ~~ Pre-print filament check
 
@@ -227,13 +274,21 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             if reports or check.missing is not None:
                 missing = sorted(tool for tool in check.tools if not reports.get(tool))
                 if missing:
+                    self._schedule_filament_poll(check)
                     if missing != check.missing:
+                        first_alert = check.missing is None
+                        missing_tools = [f"T{tool}" for tool in missing]
                         self._plugin_manager.send_plugin_message(
                             self._identifier,
-                            {"filamentrunout": True, "missing_tools": [f"T{tool}" for tool in missing]},
+                            {"filamentrunout": True, "missing_tools": missing_tools},
                         )
                         check.missing = missing
-                    self._schedule_filament_poll(check)
+                        if first_alert:
+                            self._notify_pushover(
+                                "Filament missing before print",
+                                f"Load filament in {', '.join(missing_tools)}. "
+                                "The print will start automatically when all required tools are ready.",
+                            )
                     return True
 
         self._finish_filament_check(check)
@@ -243,6 +298,9 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     def process_gcode(self, comm, line, *args, **kwargs):
         if self._receive_filament_status(comm, line.strip()):
             return line
+
+        if line.strip() == "ok":
+            self._runout_notified = False
 
         # handle starting position monitoring
         if line.strip() == "echo:busy: processing" and self._printer.is_printing() and not self._processing:
@@ -271,6 +329,12 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
 
             self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': True})
             self._processing = False
+            if not self._runout_notified:
+                self._runout_notified = True
+                self._notify_pushover(
+                    "Filament runout",
+                    "Replace the filament and resume the print when ready.",
+                )
 
         return line
 

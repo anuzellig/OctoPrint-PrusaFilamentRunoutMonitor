@@ -19,6 +19,17 @@ plugin checks both filament sensors on each tool used by the file. If a tool nee
 lists it and the job waits. Printing starts automatically once both sensors on every required tool report filament.
 Firmware that only reports endstops in response to `M119 F` starts the print normally.
 
+### Pushover notifications
+
+Enable **Send Pushover notifications for filament alerts** in the plugin settings and enter your application API token
+and user or group key. You can create an application to get a token and find your user key on the Pushover dashboard.
+[Register a Pushover application](https://pushover.net/apps/build) · [Pushover dashboard](https://pushover.net/)
+
+The plugin sends one push notification when filament runs out during printing or when the `M119 F` check first holds
+a job. The pre-print notification lists the affected toolheads.
+
+### Parked position
+
 Configure the X and Y position for the parked position during filament runout in the plugin's settings. To determine what
 the exact position is start a sacrificial print and cut the filament while looking at the terminal tab of
 OctoPrint. You should see something reported from the printer like this:
