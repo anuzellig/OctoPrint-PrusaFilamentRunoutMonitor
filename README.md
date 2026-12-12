@@ -15,8 +15,9 @@ paused waiting for a filament change; however, it will work with any plugin that
 ## Settings
 
 **Check filament before starting a print (M119 F)** is enabled by default. For G-code streamed by OctoPrint, the
-plugin checks both filament sensors on each tool used by the file. If a tool needs filament, the OctoPrint notification
-lists it and the job waits. Printing starts automatically once both sensors on every required tool report filament.
+plugin checks both filament sensors on each tool used by the file. If any required tools need filament, the plugin
+cancels the job before startup G-code runs and lists all affected tools in the OctoPrint notification. Load filament
+in every listed tool, then retry the print.
 Firmware that only reports endstops in response to `M119 F` starts the print normally.
 
 ### Pushover notifications
@@ -27,8 +28,8 @@ and user or group key. You can create an application to get a token and find you
 
 Select **Send test notification** to try the credentials in the form before saving. Then check your Pushover device.
 
-The plugin sends one push notification when filament runs out during printing or when the `M119 F` check first holds
-a job. The pre-print notification lists the affected toolheads.
+The plugin sends one push notification when filament runs out during printing or when the `M119 F` check blocks
+a job. The pre-print notification lists all affected toolheads.
 
 ### Parked position
 

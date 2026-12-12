@@ -13,6 +13,7 @@ $(function () {
         const pluginId = form.attr("data-prusa-filament-runout-settings") || "prusafilamentrunoutmonitor-custom";
         self.settingsViewModel = parameters[0];
         self.popup = undefined;
+        self.preflightPopup = undefined;
 
         self.pluginSettings = function () {
             return self.settingsViewModel.settings.plugins[pluginId];
@@ -87,17 +88,18 @@ $(function () {
                 return;
             }
 
-            if (typeof self.popup !== "undefined") {
-                self.popup.remove();
-                self.popup = undefined;
+            const popup = data.missing_tools || data.clear_preflight ? "preflightPopup" : "popup";
+            if (typeof self[popup] !== "undefined") {
+                self[popup].remove();
+                self[popup] = undefined;
             }
 
             if (data.filamentrunout) {
                 const message = data.missing_tools
-                    ? gettext('Load filament in %s. Printing will start automatically when both sensors on each tool detect filament.')
+                    ? gettext('Print blocked. Load filament in %s, then retry the print.')
                         .replace('%s', data.missing_tools.join(', '))
                     : gettext('Filament runout has occurred, please replace filament and resume printing when ready.');
-                self.popup = new PNotify({
+                self[popup] = new PNotify({
                     title: 'Prusa Filament Runout - Customized',
                     text: message,
                     type: 'info',

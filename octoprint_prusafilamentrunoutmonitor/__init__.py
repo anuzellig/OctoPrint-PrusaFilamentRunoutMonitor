@@ -1,6 +1,6 @@
 # coding=utf-8
 import re
-from threading import Lock, Thread, Timer
+from threading import Lock, Thread
 
 import octoprint.plugin
 import requests
@@ -28,8 +28,7 @@ class FilamentCheck:
         self.comm = comm
         self.tools = tools
         self.reports = None
-        self.missing = None
-        self.timer = None
+        self.cancelling = False
 
 
 class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
@@ -98,7 +97,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
         ):
             with self._filament_lock:
                 check = self._filament_check
-                if check is not None and check.comm.isCancelling():
+                if check is not None and not check.cancelling and check.comm.isCancelling():
                     self._cancelled_check_comm = check.comm
                 else:
                     check = None
@@ -114,9 +113,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                 self._cancelled_check_comm = None
 
         if event in [Events.PRINT_STARTED, Events.PRINT_DONE, Events.PRINT_CANCELLED, Events.PRINT_RESUMED]:
-            with self._filament_lock:
-                if self._filament_check is None or self._filament_check.missing is None:
-                    self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
+            self._plugin_manager.send_plugin_message(self._identifier, {'filamentrunout': False})
             self._processing = False
             self._runout_notified = False
 
@@ -198,6 +195,9 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
             return
 
         self._cancelled_check_comm = None
+        self._plugin_manager.send_plugin_message(
+            self._identifier, {"filamentrunout": False, "clear_preflight": True}
+        )
         if not self._settings.get_boolean(["check_filament_before_print"]):
             return
 
@@ -219,7 +219,14 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
         check = FilamentCheck(comm, tools)
         with self._filament_lock:
             self._filament_check = check
-        self._poll_filament(check)
+        try:
+            if comm.sendCommand(
+                "M119 F", tags={"source:plugin", f"plugin:{self._identifier}", FILAMENT_CHECK_TAG}
+            ):
+                return
+        except Exception:
+            self._logger.exception("Could not send the M119 F check")
+        self._finish_filament_check(check)
 
     @staticmethod
     def _tools_in_file(path):
@@ -239,42 +246,36 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
                     tools.add(0)
         return tools or {0}
 
-    def _poll_filament(self, check):
-        with self._filament_lock:
-            if self._filament_check is not check:
-                return
-        try:
-            if check.comm.sendCommand(
-                "M119 F", tags={"source:plugin", f"plugin:{self._identifier}", FILAMENT_CHECK_TAG}
-            ):
-                return
-        except Exception:
-            self._logger.exception("Could not send the M119 F check")
-
-        with self._filament_lock:
-            if self._filament_check is not check:
-                return
-            if check.missing is not None:
-                self._schedule_filament_poll(check)
-                return
-        self._finish_filament_check(check)
-
-    def _schedule_filament_poll(self, check):
-        check.timer = Timer(2, self._poll_filament, args=(check,))
-        check.timer.daemon = True
-        check.timer.start()
-
     def _finish_filament_check(self, check):
         with self._filament_lock:
             if self._filament_check is not check:
                 return
             self._filament_check = None
-            if check.timer is not None:
-                check.timer.cancel()
-            if check.missing is not None:
-                self._plugin_manager.send_plugin_message(self._identifier, {"filamentrunout": False})
         # Releasing the hold can call back into the communication hooks.
         check.comm.set_job_on_hold(False)
+
+    def _cancel_filament_check(self, check, missing_tools):
+        comm = check.comm
+        try:
+            # The job has not moved, so cancellation can complete without a position query.
+            comm.cancelPrint(
+                disable_log_position=True, tags={"source:plugin", f"plugin:{self._identifier}"}
+            )
+        except Exception:
+            self._logger.exception("Could not cancel the print after the M119 F check")
+        finally:
+            with self._filament_lock:
+                check.cancelling = False
+            if comm.isCancelling() or not comm.isOperational():
+                self._finish_filament_check(check)
+
+        self._plugin_manager.send_plugin_message(
+            self._identifier, {"filamentrunout": True, "missing_tools": missing_tools}
+        )
+        self._notify_pushover(
+            "Filament missing before print",
+            f"Print blocked. Load filament in {', '.join(missing_tools)}, then retry the print.",
+        )
 
     def gcode_sending(self, comm, phase, cmd, cmd_type, gcode, *args, tags=None, **kwargs):
         tags = tags or set()
@@ -309,27 +310,16 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
 
             reports, check.reports = check.reports, None
             # Older firmware acknowledges M119 but only reports endstops.
-            if reports or check.missing is not None:
-                missing = sorted(tool for tool in check.tools if not reports.get(tool))
-                if missing:
-                    self._schedule_filament_poll(check)
-                    if missing != check.missing:
-                        first_alert = check.missing is None
-                        missing_tools = [f"tool {tool + 1}" for tool in missing]
-                        self._plugin_manager.send_plugin_message(
-                            self._identifier,
-                            {"filamentrunout": True, "missing_tools": missing_tools},
-                        )
-                        check.missing = missing
-                        if first_alert:
-                            self._notify_pushover(
-                                "Filament missing before print",
-                                f"Load filament in {', '.join(missing_tools)}. "
-                                "The print will start automatically when all required tools are ready.",
-                            )
-                    return True
+            missing = sorted(tool for tool in check.tools if not reports.get(tool)) if reports else []
+            if missing:
+                # Keep the hold until cancellation has taken ownership of the job queue.
+                check.cancelling = True
+                self._cancelled_check_comm = comm
 
-        self._finish_filament_check(check)
+        if missing:
+            self._cancel_filament_check(check, [f"tool {tool + 1}" for tool in missing])
+        else:
+            self._finish_filament_check(check)
         return True
 
     # ~~ GCode received hook
