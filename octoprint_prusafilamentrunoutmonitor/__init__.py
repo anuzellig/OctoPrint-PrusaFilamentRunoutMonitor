@@ -71,6 +71,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     def get_template_configs(self):
         return [dict(
             type="settings",
+            name=__plugin_name__,
             template="prusafilamentrunoutmonitor_settings.jinja2",
             plugin_id=self._identifier,
             version=self._plugin_version,
@@ -278,7 +279,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
     def get_update_information(self):
         return {
             "prusafilamentrunoutmonitor": {
-                "displayName": "Prusa Filament Runout",
+                "displayName": __plugin_name__,
                 "displayVersion": self._plugin_version,
 
                 # version check: github repository
@@ -293,7 +294,7 @@ class PrusafilamentrunoutmonitorPlugin(octoprint.plugin.SettingsPlugin,
         }
 
 
-__plugin_name__ = "Prusa Filament Runout"
+__plugin_name__ = "Prusa Filament Runout - Customized"
 __plugin_pythoncompat__ = ">=3,<4"  # Only Python 3
 
 def __plugin_load__():

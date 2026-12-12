@@ -1,4 +1,4 @@
-<h4>Prusa Filament Runout <small>{{ _('Version') }} {{ data.version }}</small></h4>
+<h4>{{ data.name }} <small>{{ _('Version') }} {{ data.version }}</small></h4>
 
 <p><strong>{{ _('How to set parked X/Y:') }}</strong>
 {{ _('Start a sacrificial print and cut the filament while watching Terminal in OctoPrint. You should see lines like:') }}
@@ -17,9 +17,12 @@ X:241.00 Y:-3.00 Z:38.90 E:89.28 Count X:24099 Y:-300 Z:15559</pre>
 <form class="form-vertical" data-prusa-filament-runout-settings="{{ data.plugin_id }}">
     <div class="control-group">
         <label class="checkbox">
-            <input type="checkbox" data-bind="checked: pluginSettings().check_filament_before_print">
+            <input type="checkbox" aria-describedby="pfrm_m119f_help" data-bind="checked: pluginSettings().check_filament_before_print">
             {{ _('Check filament before starting a print (M119 F)') }}
         </label>
+        <p class="help-block" id="pfrm_m119f_help">
+            {{ _('If your custom firmware supports M119 F, OctoPrint holds the print at startup when a toolhead used by the job is missing filament. Printing starts automatically once both sensors on every required toolhead detect filament.') }}
+        </p>
     </div>
     <div class="row-fluid">
         <div class="control-group span4" id="pfrm_x_position">

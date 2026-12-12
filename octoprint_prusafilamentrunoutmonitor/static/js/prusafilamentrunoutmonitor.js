@@ -64,7 +64,7 @@ $(function () {
                         .replace('%s', data.missing_tools.join(', '))
                     : gettext('Filament runout has occurred, please replace filament and resume printing when ready.');
                 self.popup = new PNotify({
-                    title: 'Prusa Filament Runout',
+                    title: 'Prusa Filament Runout - Customized',
                     text: message,
                     type: 'info',
                     hide: false
