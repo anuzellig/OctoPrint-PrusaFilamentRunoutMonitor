@@ -4,30 +4,32 @@
 ### Do not forget to adjust the following variables to your own plugin.
 
 # The plugin's identifier, has to be unique
-plugin_identifier = "prusafilamentrunoutmonitor"
+plugin_identifier = "prusafilamentrunoutmonitor-custom"
 
 # The plugin's python package, should be "octoprint_<plugin identifier>", has to be unique
 plugin_package = "octoprint_prusafilamentrunoutmonitor"
 
 # The plugin's human readable name. Can be overwritten within OctoPrint's internal data via __plugin_name__ in the
 # plugin module
-plugin_name = "Prusa Filament Runout"
+plugin_name = "Prusa Filament Runout - Customized for M119 and notifications"
 
 # The plugin's version. Can be overwritten within OctoPrint's internal data via __plugin_version__ in the plugin module
-plugin_version = "1.1.1"
+plugin_version = "1.1.2"
 
 # The plugin's description. Can be overwritten within OctoPrint's internal data via __plugin_description__ in the plugin
 # module
-plugin_description = """Plugin monitors Prusa Buddy firmware (MK4, Mini, XL, MK3.9) serial communications for specific conditions that indicate a filament runout on the printer and pauses the print job in OctoPrint."""
+plugin_description = """Plugin monitors Prusa Buddy firmware (MK4, Mini, XL, MK3.9) serial communications for specific conditions that indicate a filament runout on the printer and pauses the print job in OctoPrint. Updated to support M1119 F custom command and to send notifications."""
 
 # The plugin's author. Can be overwritten within OctoPrint's internal data via __plugin_author__ in the plugin module
-plugin_author = "jneilliii"
+plugin_author = "jneilliii,ganuzelli"
 
 # The plugin's author's mail address.
 plugin_author_email = "jneilliii+github@gmail.om"
 
 # The plugin's homepage URL. Can be overwritten within OctoPrint's internal data via __plugin_url__ in the plugin module
-plugin_url = "https://github.com/jneilliii/OctoPrint-PrusaFilamentRunoutMonitor"
+plugin_url = (
+    "https://github.com/anuzellig/OctoPrint-PrusaFilamentRunoutMonitor/tree/custom"
+)
 
 # The plugin's license. Can be overwritten within OctoPrint's internal data via __plugin_license__ in the plugin module
 plugin_license = "AGPLv3"
